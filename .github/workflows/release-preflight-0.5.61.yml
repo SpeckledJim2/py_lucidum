@@ -1,0 +1,49 @@
+name: Release 0.5.61 preflight (temporary)
+on:
+  push:
+    branches:
+      - validation/release-0.5.61
+permissions:
+  contents: read
+jobs:
+  package-preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Confirm unused version on both indexes
+        run: |
+          python - <<'PY'
+          from urllib.request import urlopen, Request
+          from urllib.error import HTTPError
+          import tomllib
+          from pathlib import Path
+          version = tomllib.loads(Path("pyproject.toml").read_text())["project"]["version"]
+          assert version == "0.5.61"
+          for host in ("pypi.org", "test.pypi.org"):
+              url = f"https://{host}/pypi/py-lucidum/{version}/json"
+              try:
+                  with urlopen(Request(url, headers={"User-Agent": "Lucidum-release-preflight"}), timeout=30) as response:
+                      raise SystemExit(f"Version already exists or unexpected response: {url} HTTP {response.status}")
+              except HTTPError as exc:
+                  if exc.code != 404:
+                      raise
+                  print(f"{host}: version {version} not found (HTTP 404)")
+          PY
+      - name: Build and inspect distributions
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install build twine pipx
+          python -m build
+          python -m twine check dist/*
+          python scripts/release_artifacts.py inspect --version 0.5.61
+      - name: Smoke-test pipx installation from built wheel
+        env:
+          PY_LUCIDUM_EXPECTED_VERSION: "0.5.61"
+          PY_LUCIDUM_PIPX_SPEC: ${{ github.workspace }}/dist/py_lucidum-0.5.61-py3-none-any.whl
+        run: python scripts/run_tests.py pipx
